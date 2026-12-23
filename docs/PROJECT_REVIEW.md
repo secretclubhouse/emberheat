@@ -108,7 +108,7 @@ The ESP32-C6 firmware has a solid architecture but has key gaps for real-world d
 | SharedOneWireBus | **Placeholder** | Scan and read methods are stubs with TODOs |
 | Zone configuration | **Hardcoded** | Static compile-time config in `config.rs` |
 | Sensor addresses | **Placeholders** | Need real ROM addresses from hardware scan |
-| NUM_ZONES | **Set to 7** | Zones 2-7 not yet tested on hardware (2026-12-23) |
+| NUM_ZONES | **Set to 7** | All seven switched from Apple Home on the carrier board (2026-12-23) |
 | Test DAC credentials | **Test only** | Using test vendor ID (0xFFF1) and test passcode |
 | Dual-radio (H2 BLE) | **Untested** | Implemented but not tested with real hardware |
 
@@ -180,7 +180,7 @@ Currently, zone configuration is entirely compile-time in `config.rs`. This mean
 
 ### 5.4 Re-enable Multi-Zone
 
-Done 2026-12-23: `NUM_ZONES` is 7 and each zone has its own Matter endpoint. Still to do: test zones 2-7 on hardware.
+Done 2026-12-23: `NUM_ZONES` is 7 and each zone has its own Matter endpoint. All seven switched from Apple Home on the carrier board the same day.
 
 ---
 

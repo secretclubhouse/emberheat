@@ -4,7 +4,7 @@ A KiCad board, 168 x 114 mm, that holds an ESP32-C6-DevKitC-1 and an ESP32-H2-De
 
 ![Board, front](renders/board-top.png)
 
-**Status: built and bench-tested; zone wires not connected.** One board is assembled and passed the bench tests on 2026-12-23: all seven relays switch, and none closes at power-up, reset, flashing or power-down (see [Bench test results](#bench-test-results-2026-12-23)). It is not ready to control heating: the firmware now runs all seven zones, but zones 2-7 have not been tested from it, and every temperature is simulated. The current in a zone circuit has not been measured. How far the back of the board sits from the metal rail is not established (see [Assembly](#assembly)). The [Known gaps](#known-gaps) section lists everything else.
+**Status: built and bench-tested; zone wires not connected.** One board is assembled and passed the bench tests on 2026-12-23: all seven relays switch, and none closes at power-up, reset, flashing or power-down (see [Bench test results](#bench-test-results-2026-12-23)). It is not ready to control heating: the firmware switches all seven zones from Apple Home, but every temperature is simulated. The current in a zone circuit has not been measured. How far the back of the board sits from the metal rail is not established (see [Assembly](#assembly)). The [Known gaps](#known-gaps) section lists everything else.
 
 This board controls a heating system. It is a one-off built for one house, not a certified product. A mistake can leave a zone's valve open (heat on) or shut (no heat).
 
@@ -291,7 +291,9 @@ One assembled board, zone wires disconnected, both dev boards in their sockets e
 | Ten power cycles, firmware running | Pass: no light flashed, no click |
 | Zone 1 from Apple Home: heat on, target lowered, mode off | Pass: relay followed each change |
 
-The firmware on the board for these tests ran only zone 1. Not tested: zones 2-7 from the firmware or Apple Home, several relays closed at once, the 1-Wire header J3, supply through J2, current through a zone pair, and anything with 24 V AC connected.
+The firmware on the board for these tests ran only zone 1. Later the same day, with the seven-zone firmware, the owner switched every zone on and off from Apple Home by changing its target: the right relay followed each time. The firmware log shows the same changes, all seven relays on together for part of the test, and no restart in 13 minutes.
+
+Not tested: mode Off on zones 2-7, a reset with relays closed, the 1-Wire header J3, supply through J2, current through a zone pair, and anything with 24 V AC connected.
 
 ## Fabrication files
 
@@ -365,7 +367,7 @@ From going through the design (`docs/plans/2026-11-15-carrier-board-design.md`) 
 - **Heights and clearances above the board: not checked.** The design says the dev boards sit about 11 mm above the carrier and the assembly is about 25 mm high. Socket strip and relay heights were not checked, and nothing checks that the dev boards clear tall parts.
 - **Board house limits: not checked** (smallest hole 0.4 mm, track and gap 0.25 mm; routed slots for the DIN clips, 4.0 x 5.5 mm).
 - **The print template has been printed once** (by the owner, 2026-11-16) . The owner checked the printout's scale with a ruler first, then set both dev boards on it: both fit. No other part has been laid on it: do that when the relays, terminal headers, varistors, USB-C socket and DIN clips arrive, before ordering the board if you can wait (see Checks).
-- **Firmware**: the build has had all seven zones since 2026-12-23, but zones 2-7 have not been switched by it on the board.
+- **Firmware**: the build has had all seven zones since 2026-12-23, and all seven have been switched by it on the board. Temperatures are still simulated.
 - **J2 has no reverse-polarity protection.** Swapped wires put -5 V on the rail and will damage C1 and the C6 dev board (see Power).
 - **Both dev boards' USB cables at once** will be tight in the notch: the plugs face each other across it. One at a time is easy.
 - **The fuse protects only the J2 input.** Its 3.8 A trip is above what a 3 A USB-C supply delivers, so on USB-C the supply's own limit is the protection.
