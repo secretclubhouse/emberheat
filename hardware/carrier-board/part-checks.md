@@ -142,7 +142,7 @@ Source: Espressif, ESP32-C6 Hardware Design Guidelines, "Schematic Checklist", s
 - No relay pin has WPD (pull-down) in either column, and none is driven: every documented state is high impedance, input or weakly pulled up. None of the seven is a strapping pin (4, 5, 8, 9, 15 per the same page) or a USB-JTAG pin (12, 13).
 - My reading agrees with the reviewer's table.
 - A relay closes only if current flows from 3.3 V through 330 ohm and the optocoupler LED into the pin (drive arithmetic above), that is only if the pin is driven or pulled low. A weak pull-up or an input passes no LED current.
-- Not established: what the boot ROM does with the pins in download mode (holding BOOT at reset) beyond this table, notably GPIO22 (the SDIO pins); and how the pins behave in the first milliseconds of power-up while the supply rises. Espressif publishes no power-up glitch figures for these pins. README's after-assembly checks cover both on the real board.
+- Not established: what the boot ROM does with the pins in download mode (holding BOOT at reset) beyond this table, notably GPIO22 (the SDIO pins); and how the pins behave in the first milliseconds of power-up while the supply rises. Espressif publishes no power-up glitch figures for these pins. README's after-assembly checks cover both on the real board. On the built board no relay closed in download mode or in ten power cycles (2026-12-23; README.md, Bench test results).
 
 ## Dev board headers and dimensions (A1, A2 footprints)
 

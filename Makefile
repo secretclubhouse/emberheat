@@ -1,7 +1,7 @@
 # Makefile for EmberHeat (ESP32-focused)
 
 .PHONY: help build build-release test clean fmt lint check flash monitor install-hooks
-.PHONY: build-esp32 build-matter build-matter-dual-radio flash-matter flash-monitor-matter flash-matter-dual-radio flash-monitor-matter-dual-radio
+.PHONY: build-esp32 build-matter build-matter-dual-radio flash-matter flash-monitor-matter flash-matter-dual-radio flash-monitor-matter-dual-radio build-relay-test flash-relay-test
 
 # Load environment from .env.local or .env if they exist
 ifneq (,$(wildcard .env.local))
@@ -130,6 +130,14 @@ monitor:
 scan-sensors:
 	@cd emberheat-esp32 && WIFI_SSID="unused" WIFI_PASSWORD="unused" cargo build --release --bin scan_sensors
 	espflash flash --monitor target/riscv32imac-unknown-none-elf/release/scan_sensors
+
+# Carrier board relay test: switches relays on command over the C6's UART port.
+# Bench only, zone wires disconnected.
+build-relay-test:
+	@cd emberheat-esp32 && WIFI_SSID="unused" WIFI_PASSWORD="unused" cargo build --release --bin relay_test
+
+flash-relay-test: build-relay-test
+	espflash flash --monitor target/riscv32imac-unknown-none-elf/release/relay_test
 
 # Test targets (emberheat-core and emberheat-matter)
 test:
