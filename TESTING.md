@@ -210,7 +210,7 @@ make test
 | 1-Wire sensor | Pending | Blocked on esp-hal-rmt-onewire compatibility |
 | BME280 I2C | Pending | Hardware testing needed |
 | Matter stack | ✓ (manual) | Tested via Apple Home commissioning |
-| Flash persistence | Pending (manual) | Follow "Saved Settings Check" in docs/matter-testing.md |
+| Flash persistence | ✓ (manual) | Mode Off and a changed setpoint survived a restart (2026-12-23); see "Saved Settings Check" in docs/matter-testing.md |
 
 ## Writing Tests with Mocks
 

@@ -15,7 +15,7 @@ EmberHeat is a multi-zone thermostat system for hydronic heating, written in Rus
 - **NUM_ZONES = 7** in `emberheat-esp32/src/config.rs`, each zone its own Matter thermostat endpoint (1-7) — all seven switched from Apple Home on the carrier board (2026-12-23); zone wires stay disconnected until real sensors are done
 - **SENSOR_SOURCE = Mock** (`Mqtt` selects remote MQTT sensors; keep `Mock` until bench-tested) — real DS18B20 support is blocked on `esp-hal-rmt-onewire` compatibility with esp-hal 1.0
 - **Matter commissioning works** — tested with Apple Home
-- **Setpoints and modes are saved to flash** within about 5 s of a change and restored at boot (Matter builds) — not yet checked on hardware; see "Saved Settings Check" in `docs/matter-testing.md`
+- **Setpoints and modes are saved to flash** within about 5 s of a change and restored at boot (Matter builds) — checked on the board from Apple Home (2026-12-23); repeat with "Saved Settings Check" in `docs/matter-testing.md`
 - **MQTT works in Matter mode** — enabled via enet-extra-sockets-2 in rs-matter-embassy
 - See [GitHub Issues](https://github.com/secretclubhouse/emberheat/issues) for MVP blockers and feature backlog
 
