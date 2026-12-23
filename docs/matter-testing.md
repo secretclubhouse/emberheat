@@ -272,6 +272,17 @@ chip-tool thermostat subscribe occupied-heating-setpoint 1 60 1 1
 chip-tool thermostat subscribe thermostat-running-state 1 60 1 1
 ```
 
+## Saved Settings Check
+
+Confirms that setpoints and modes survive a restart. Keep the 24 V zone wires disconnected.
+
+1. Flash and open the log: `make flash-monitor-matter-dual-radio` (or `make flash-monitor-matter` for a single radio).
+2. In Apple Home, set Zone 1 to Off and Zone 2 to Heat at 23 °C. Within about 5 seconds the log shows `Persisted zone 0 (... mode: 0)` and `Persisted zone 1 (heat: 23°C, ... mode: 4)`. The log counts zones from 0.
+3. Wait 10 seconds, then unplug the power and plug it back in.
+4. The boot log shows `Zone 0: restored (... mode: 0)` and `Zone 1: restored (heat: 23°C, ... mode: 4)`. Zones never changed show `no persisted state, using defaults`.
+5. In Apple Home, Zone 1 is still Off and Zone 2 is still at 23 °C. Zone 1's relay stays open.
+6. The device is still paired, and the log has no `Failed to persist` or `Flash` errors.
+
 ## Troubleshooting
 
 ### Commission Failed

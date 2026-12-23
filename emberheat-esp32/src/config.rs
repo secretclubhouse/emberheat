@@ -59,6 +59,10 @@ pub const PERSIST_FLASH_RANGE: core::ops::Range<u32> =
 /// Interval between persistence checks (seconds)
 pub const PERSIST_CHECK_INTERVAL_SECS: u64 = 5;
 
+/// Wait before retrying after a failed flash write (seconds)
+/// Longer than the check interval, so failing flash is not worn by rapid retries
+pub const PERSIST_RETRY_INTERVAL_SECS: u64 = 60;
+
 // ============================================================================
 // Factory Reset Configuration
 // ============================================================================

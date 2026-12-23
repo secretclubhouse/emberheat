@@ -16,6 +16,8 @@
 
 use core::pin::pin;
 
+use embassy_futures::select::{select, Either};
+
 use rs_matter_embassy::matter::crypto::{
     default_crypto, Crypto, CryptoSensitive, CryptoSensitiveRef,
 };
@@ -49,6 +51,7 @@ use crate::config::{
 };
 use crate::matter::endpoints::{ZonesHandler, NODE};
 use crate::matter::zones::ZONE_STATES;
+use crate::persistence::run_persist_task;
 
 use emberheat_matter::cluster::{ControlSequenceOfOperationEnum, RelayStateBitmap, SystemModeEnum};
 use emberheat_matter::state::ZoneThermostatState;
@@ -1308,7 +1311,13 @@ pub async fn matter_task<S, U>(
     ));
 
     info!("Matter: Running...");
-    matter.await.unwrap();
+    // Zone settings are saved through the same `kv` Matter persists with, so both
+    // take turns on the one flash store.
+    let persist = pin!(run_persist_task(&kv));
+    match select(matter, persist).await {
+        Either::First(result) => result.unwrap(),
+        Either::Second(never) => never,
+    }
 }
 
 /// Run the Matter stack with dual-radio (C6 WiFi + H2 BLE)
@@ -1378,7 +1387,13 @@ pub async fn matter_task_dual_radio<D, S, U>(
     ));
 
     info!("Matter: Running with dual-radio (C6 WiFi + H2 BLE)...");
-    matter.await.unwrap();
+    // Zone settings are saved through the same `kv` Matter persists with, so both
+    // take turns on the one flash store.
+    let persist = pin!(run_persist_task(&kv));
+    match select(matter, persist).await {
+        Either::First(result) => result.unwrap(),
+        Either::Second(never) => never,
+    }
 }
 
 #[cfg(test)]

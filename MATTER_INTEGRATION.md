@@ -181,7 +181,7 @@ pub struct ZoneThermostatState {
 }
 ```
 
-**Why atomics?** The Matter stack, control loop, and persistence task run as separate Embassy tasks. Atomics provide safe concurrent access without mutexes, which is important for real-time control loops that shouldn't block.
+**Why atomics?** The control loops run as separate Embassy tasks from the Matter stack, which also runs the persistence loop. Atomics provide safe concurrent access without mutexes, which is important for real-time control loops that shouldn't block.
 
 **Dirty flag:** Set when setpoint or mode changes (user-configurable state). NOT set on temperature updates or running state changes (ephemeral data). The persistence task checks this flag every 5 seconds.
 
@@ -212,8 +212,8 @@ Current temperature and relay state are ephemeral and not persisted.
 
 1. Matter controller writes a new setpoint
 2. `ZoneThermostatState` updates atomically and sets dirty flag
-3. Background task (every 5s) checks dirty flags
-4. Dirty zones are serialized and written to flash
+3. `run_persist_task`, running beside the Matter stack, checks dirty flags every 5s
+4. Dirty zones are serialized and written through the same store access Matter uses (`stack.matter().kv(...)`). The flag is cleared before the state is read, so a change made during a write is saved on the next pass; a failed write is retried after 60s
 5. On startup, `load_all_zones()` restores saved state before Matter task starts
 
 ### Factory Reset

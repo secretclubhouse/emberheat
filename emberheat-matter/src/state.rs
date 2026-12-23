@@ -263,6 +263,22 @@ impl ZoneThermostatState {
         self.dirty.store(false, Ordering::Relaxed);
     }
 
+    /// Run `save` if the state has changed since the last successful save.
+    ///
+    /// The dirty flag is cleared *before* `save` reads the state, so a change
+    /// that arrives while saving sets it again and is picked up next time.
+    /// Clearing it afterwards would lose that change. If `save` fails the flag
+    /// is set again, so the save is retried.
+    ///
+    /// Returns whether anything was saved.
+    pub fn save_if_dirty<E>(&self, save: impl FnOnce(&Self) -> Result<(), E>) -> Result<bool, E> {
+        if !self.dirty.swap(false, Ordering::Relaxed) {
+            return Ok(false);
+        }
+        save(self).inspect_err(|_| self.mark_dirty())?;
+        Ok(true)
+    }
+
     /// Mark state as dirty (needs persistence)
     fn mark_dirty(&self) {
         self.dirty.store(true, Ordering::Relaxed);
@@ -555,6 +571,54 @@ mod tests {
         assert!(state.is_dirty());
         state.clear_dirty();
         assert!(!state.is_dirty());
+    }
+
+    #[test]
+    fn test_save_if_dirty_skips_clean_state() {
+        let state = ZoneThermostatState::new();
+        let result: Result<bool, ()> = state.save_if_dirty(|_| panic!("clean state was saved"));
+        assert_eq!(result, Ok(false));
+    }
+
+    #[test]
+    fn test_save_if_dirty_saves_a_change_once() {
+        let state = ZoneThermostatState::new();
+        state.set_system_mode(SystemMode::Off);
+
+        let mut saved = None;
+        let result: Result<bool, ()> = state.save_if_dirty(|s| {
+            saved = Some(s.get_system_mode());
+            Ok(())
+        });
+
+        assert_eq!(result, Ok(true));
+        assert_eq!(saved, Some(SystemMode::Off));
+        assert!(!state.is_dirty());
+    }
+
+    #[test]
+    fn test_save_if_dirty_keeps_a_change_made_during_the_save() {
+        let state = ZoneThermostatState::new();
+        state.set_system_mode(SystemMode::Off);
+
+        let result: Result<bool, ()> = state.save_if_dirty(|s| {
+            s.set_system_mode(SystemMode::Heat);
+            Ok(())
+        });
+
+        assert_eq!(result, Ok(true));
+        assert!(state.is_dirty());
+    }
+
+    #[test]
+    fn test_save_if_dirty_retries_after_a_failed_save() {
+        let state = ZoneThermostatState::new();
+        state.set_system_mode(SystemMode::Off);
+
+        assert_eq!(state.save_if_dirty(|_| Err("flash")), Err("flash"));
+
+        assert!(state.is_dirty());
+        assert_eq!(state.get_system_mode(), SystemMode::Off);
     }
 
     #[test]

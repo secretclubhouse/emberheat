@@ -37,7 +37,7 @@ impl sequential_storage::map::Key for StorageKey {
     }
 }
 
-/// Scratch buffer for zone reads and writes.
+/// Scratch buffer for zone reads and removals made before Matter starts.
 ///
 /// sequential-storage reads every item it passes while searching for a key, so
 /// the buffer must hold the largest item in the partition, not just the 5-byte
@@ -52,7 +52,7 @@ pub(super) fn scratch_buffer() -> alloc::vec::Vec<u8> {
 
 /// Flash-backed key-value blob store
 ///
-/// Provides persistence for both Matter commissioning data (keys 0-2)
+/// Provides persistence for both Matter data (keys below 0x1000)
 /// and thermostat zone state (keys 0x1000+).
 pub struct FlashKvBlobStore<F> {
     flash: F,
@@ -118,31 +118,6 @@ where
                 Err(ErrorCode::StdIoError.into())
             }
         }
-    }
-
-    /// Store a zone's state
-    pub async fn store_zone(
-        &mut self,
-        zone_index: usize,
-        state: &PersistedZoneState,
-    ) -> Result<(), Error> {
-        let key = StorageKey(zone_key(zone_index));
-        let data = state.to_bytes();
-        let mut buf = scratch_buffer();
-
-        store_item::<StorageKey, &[u8], _>(
-            &mut self.flash,
-            self.flash_range.clone(),
-            &mut NoCache::new(),
-            &mut buf,
-            &key,
-            &data.as_slice(),
-        )
-        .await
-        .map_err(|e| {
-            log::error!("Flash store error for zone {}: {:?}", zone_index, e);
-            Error::new(ErrorCode::StdIoError)
-        })
     }
 
     /// Erase all data (factory reset)

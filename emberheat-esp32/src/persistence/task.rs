@@ -4,28 +4,34 @@
 
 use embassy_time::{Duration, Timer};
 use embedded_storage_async::nor_flash::{MultiwriteNorFlash, NorFlash};
+use rs_matter::error::Error;
+use rs_matter::persist::KvBlobStoreAccess;
 
-use crate::config::{NUM_ZONES, PERSIST_CHECK_INTERVAL_SECS};
+use crate::config::{NUM_ZONES, PERSIST_CHECK_INTERVAL_SECS, PERSIST_RETRY_INTERVAL_SECS};
 use crate::matter::zones::ZONE_STATES;
 
 use super::flash_store::FlashKvBlobStore;
-use super::types::PersistedZoneState;
+use super::types::{zone_key, PersistedZoneState};
 
 /// Run the background persistence task
 ///
-/// This task periodically checks all zones for dirty flags and persists
-/// changed state to flash. It runs indefinitely.
+/// Periodically writes every zone whose setpoint or mode changed to flash.
+/// Runs indefinitely.
 ///
 /// # Arguments
-/// * `store` - Mutable reference to the flash store
+/// * `kv` - Shared access to the flash store, the same one rs-matter persists
+///   through. Both must go through it: two stores on one partition would
+///   overwrite each other's items. Its buffer is `KV_BUF_SIZE` bytes, large
+///   enough for any Matter item met while searching for a zone key.
 ///
 /// # Write Behavior
 /// - Only writes zones that have changed (dirty flag set)
-/// - Clears dirty flag after successful write
-/// - Retries on next cycle if write fails (dirty flag stays set)
-pub async fn run_persist_task<F>(store: &mut FlashKvBlobStore<F>) -> !
+/// - A change made during a write is written on the next pass
+/// - A failed write is logged and retried after `PERSIST_RETRY_INTERVAL_SECS`.
+///   Control loops read `ZONE_STATES`, never flash, so relays are unaffected
+pub async fn run_persist_task<K>(kv: K) -> !
 where
-    F: NorFlash + MultiwriteNorFlash,
+    K: KvBlobStoreAccess,
 {
     log::info!(
         "Persistence task started (interval: {}s, zones: {})",
@@ -33,31 +39,33 @@ where
         NUM_ZONES
     );
 
+    let mut wait_secs = PERSIST_CHECK_INTERVAL_SECS;
+
     loop {
-        Timer::after(Duration::from_secs(PERSIST_CHECK_INTERVAL_SECS)).await;
+        Timer::after(Duration::from_secs(wait_secs)).await;
+        wait_secs = PERSIST_CHECK_INTERVAL_SECS;
 
-        for zone_idx in 0..NUM_ZONES {
-            let state = &ZONE_STATES[zone_idx];
-
-            if state.is_dirty() {
+        for (zone_idx, state) in ZONE_STATES.iter().enumerate() {
+            let result = state.save_if_dirty(|state| {
                 let persisted = PersistedZoneState::from_zone_state(state);
+                kv.access(|store, buf| {
+                    store.store(zone_key(zone_idx), &persisted.to_bytes(), buf)
+                })?;
+                log::info!(
+                    "Persisted zone {} (heat: {}°C, cool: {}°C, mode: {})",
+                    zone_idx,
+                    persisted.heating_setpoint as f32 / 100.0,
+                    persisted.cooling_setpoint as f32 / 100.0,
+                    persisted.system_mode
+                );
+                Ok::<(), Error>(())
+            });
 
-                match store.store_zone(zone_idx, &persisted).await {
-                    Ok(()) => {
-                        state.clear_dirty();
-                        log::info!(
-                            "Persisted zone {} (heat: {}°C, cool: {}°C, mode: {})",
-                            zone_idx,
-                            persisted.heating_setpoint as f32 / 100.0,
-                            persisted.cooling_setpoint as f32 / 100.0,
-                            persisted.system_mode
-                        );
-                    }
-                    Err(e) => {
-                        // Don't clear dirty - retry next cycle
-                        log::error!("Failed to persist zone {}: {:?}", zone_idx, e);
-                    }
-                }
+            if let Err(e) = result {
+                // Still dirty. Wait longer before retrying, so failing flash is
+                // not hammered with erases and writes every few seconds.
+                log::error!("Failed to persist zone {}: {:?}", zone_idx, e);
+                wait_secs = PERSIST_RETRY_INTERVAL_SECS;
             }
         }
     }

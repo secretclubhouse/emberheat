@@ -15,7 +15,7 @@ EmberHeat is a multi-zone thermostat system for hydronic heating, written in Rus
 - **NUM_ZONES = 7** in `emberheat-esp32/src/config.rs`, each zone its own Matter thermostat endpoint (1-7) — all seven switched from Apple Home on the carrier board (2026-12-23); zone wires stay disconnected until real sensors are done
 - **SENSOR_SOURCE = Mock** (`Mqtt` selects remote MQTT sensors; keep `Mock` until bench-tested) — real DS18B20 support is blocked on `esp-hal-rmt-onewire` compatibility with esp-hal 1.0
 - **Matter commissioning works** — tested with Apple Home
-- **Setpoints and modes are not saved** — `run_persist_task` is never started, so every zone returns to Heat at 20 °C after a restart
+- **Setpoints and modes are saved to flash** within about 5 s of a change and restored at boot (Matter builds) — not yet checked on hardware; see "Saved Settings Check" in `docs/matter-testing.md`
 - **MQTT works in Matter mode** — enabled via enet-extra-sockets-2 in rs-matter-embassy
 - See [GitHub Issues](https://github.com/secretclubhouse/emberheat/issues) for MVP blockers and feature backlog
 
@@ -23,7 +23,7 @@ EmberHeat is a multi-zone thermostat system for hydronic heating, written in Rus
 
 ```
 emberheat/
-├── emberheat-core/         # Platform-agnostic core library (no_std, 54 tests)
+├── emberheat-core/         # Platform-agnostic core library (no_std, 64 tests)
 │   └── src/
 │       ├── types.rs        # HeatingState, TemperatureReading, RelayState
 │       ├── sensor.rs       # TemperatureSensor trait (async)
@@ -33,7 +33,7 @@ emberheat/
 │       ├── remote.rs       # ZoneReadings: averages fresh remote sensor readings
 │       ├── fallback.rs     # DutyTracker + bounded duty-cycle fallback when readings are lost
 │       └── config.rs       # HysteresisConfig, ZoneConfig
-├── emberheat-matter/       # Matter protocol types and cluster definitions (no_std, 39 tests)
+├── emberheat-matter/       # Matter protocol types and cluster definitions (no_std, 43 tests)
 │   └── src/
 │       ├── types.rs        # SystemMode, RunningState, temperature conversions, defaults
 │       ├── state.rs        # ZoneThermostatState with atomic operations + dirty tracking
@@ -140,7 +140,7 @@ Zone state uses lock-free atomics (`ZoneThermostatState` in `emberheat-matter/sr
 - `running_state` (AtomicU16) — heating/cooling active bitmap
 - `dirty` (AtomicBool) — set on setpoint/mode change, NOT on temp update
 
-The dirty flag is meant to drive persistence — `run_persist_task` checks every 5s and writes dirty zones to flash — but nothing starts that task yet.
+The dirty flag drives persistence: `run_persist_task` checks every 5s and writes dirty zones to flash (60s after a failed write). It runs beside the Matter stack in `matter/stack.rs` and writes through the same `stack.matter().kv(...)` access rs-matter uses. Never open a second store on the partition. `save_if_dirty` clears the flag before reading the state, so a change made during a write is not lost.
 
 ### Flash Persistence Layout
 
@@ -176,7 +176,7 @@ Temperature readings are validated (emberheat-core/src/types.rs):
 
 - Heating defaults to OFF on errors, except lost remote (MQTT) readings: those run the bounded duty-cycle fallback (recent duty, max 75%, at most 6 h, then OFF). Duty history is RAM only, so a reboot with no readings stays OFF
 - GPIO active-low: relay ON = pin LOW, relay OFF = pin HIGH (fail-safe)
-- Zone setpoints and modes load from flash at boot, but nothing writes them yet (see Current Development Status)
+- Zone setpoints and modes load from flash at boot, before the first control pass: a zone saved as Off stays Off, one saved as Heat resumes heating. If nothing is saved or the read fails, the zone uses Heat at 20 °C. A failed write is logged and retried, and never touches relay control
 - Factory reset via GPIO 9 button (hold 5 seconds)
 - A panic or CPU fault forces every relay OFF (one GPIO register write, no executor or allocator), waits 5 s and restarts the chip (`emberheat-esp32/src/failsafe.rs`, via esp-backtrace `custom-pre-backtrace` / `custom-halt`)
 - Hardware watchdog (RWDT, 20 s): each zone control loop reports a heartbeat every iteration; a zone silent for 20 s, or a stuck executor, restarts the chip with relays OFF. Worst case a relay stays ON about 22 s after a hang. A panic that repeats at boot restarts in a loop with relays OFF (no heat)
@@ -204,7 +204,7 @@ Temperature readings are validated (emberheat-core/src/types.rs):
 ## Testing
 
 ```bash
-# Run emberheat-core (54 tests) and emberheat-matter (39 tests)
+# Run emberheat-core (64 tests) and emberheat-matter (43 tests)
 make test
 
 # Verbose output
