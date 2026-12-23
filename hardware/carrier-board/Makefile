@@ -2,7 +2,7 @@ KICAD_CLI ?= /Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli
 KICAD_PY  ?= /Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Versions/Current/bin/python3
 MAGICK    ?= /opt/homebrew/bin/magick
 
-.PHONY: all lib sch board route autoroute erc render render-board fab check clean enclosure-venv enclosure-geometry enclosure-check enclosure-export enclosure-render enclosure
+.PHONY: all lib sch board route autoroute erc render render-board fab bench-sheet check clean enclosure-venv enclosure-geometry enclosure-check enclosure-export enclosure-render enclosure
 
 # From scratch: library, schematic, placed board, routed board, fab outputs, checks.
 all: lib sch route fab check
@@ -110,6 +110,14 @@ fab:
 	shasum -a 256 carrier-board.kicad_pcb > fab/print-template.source.sha256
 	scripts/quiet.sh $(KICAD_CLI) sch export pdf -o fab/schematic.pdf carrier-board.kicad_sch
 	shasum -a 256 carrier-board.kicad_pcb > fab/source.sha256
+
+# bench-sheet.pdf: ordered parts against board labels, in soldering order, and
+# a map of the labels. Needs Google Chrome to print the page to PDF.
+CHROME ?= /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+bench-sheet:
+	mkdir -p build
+	scripts/quiet.sh $(KICAD_CLI) pcb export svg --mode-single --page-size-mode 2 --exclude-drawing-sheet --black-and-white --drill-shape-opt 2 --layers F.Mask,F.Silkscreen,Edge.Cuts -o build/bench-map.svg carrier-board.kicad_pcb
+	python3 scripts/gen_bench_sheet.py build/bench-map.svg build/bench-sheet.html bench-sheet.pdf "$(CHROME)"
 
 # Run every scripts/check_*.py that exists; fail if any fails.
 check:

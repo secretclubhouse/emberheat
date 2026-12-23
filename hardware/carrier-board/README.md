@@ -11,6 +11,7 @@ This board controls a heating system. It is a one-off built for one house, not a
 ## Files
 
 - `bom.csv`: one row per distinct part, with the exact KiCad symbol and footprint names.
+- `bench-sheet.pdf`: print this for assembly. Every ordered part (Digi-Key and Newark) against its label on the board, in soldering order, with which way round it goes and a map of the labels. `make bench-sheet` (`scripts/gen_bench_sheet.py`) writes it from `bom.csv`, `digikey-cart.csv` and the board.
 - `part-checks.md`: datasheet figures that justify each part, and the drive arithmetic.
 - `scripts/check_bom.py`: checks the bill of materials.
 - `lib/`: dev board symbols and footprints, the DIN clip holes and the varistor footprint, written by `scripts/gen_lib.py` (`make lib`). `sym-lib-table` and `fp-lib-table` name it `emberheat`.
