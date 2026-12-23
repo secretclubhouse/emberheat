@@ -291,9 +291,9 @@ One assembled board, zone wires disconnected, both dev boards in their sockets e
 | Ten power cycles, firmware running | Pass: no light flashed, no click |
 | Zone 1 from Apple Home: heat on, target lowered, mode off | Pass: relay followed each change |
 
-The firmware on the board for these tests ran only zone 1. Later the same day, with the seven-zone firmware, the owner switched every zone on and off from Apple Home by changing its target: the right relay followed each time. The firmware log shows the same changes, all seven relays on together for part of the test, and no restart in 13 minutes.
+The firmware on the board for these tests ran only zone 1. Later the same day, with the seven-zone firmware, the owner switched every zone on and off from Apple Home by changing its target: the right relay followed each time. The firmware log shows the same changes, all seven relays on together for part of the test, and no restart in 13 minutes. The owner also reports that switching the mode to Off opened the relays, and that after a restart with zones on every relay opened and stayed open.
 
-Not tested: mode Off on zones 2-7, a reset with relays closed, the 1-Wire header J3, supply through J2, current through a zone pair, and anything with 24 V AC connected.
+Not tested: the 1-Wire header J3, supply through J2, current through a zone pair, and anything with 24 V AC connected.
 
 ## Fabrication files
 
