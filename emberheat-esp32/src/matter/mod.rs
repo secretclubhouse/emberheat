@@ -12,9 +12,11 @@
 //!
 //! - All types from `emberheat-matter` (cluster, types, state, handler, device)
 //! - [`bridge`]: Bidirectional sync with emberheat-core control loop
+//! - [`endpoints`]: One thermostat endpoint per zone (node metadata and handler)
 //! - [`zones`]: Zone state storage sized by config::NUM_ZONES
 
 pub mod bridge;
+pub mod endpoints;
 pub mod mqtt_bridge;
 pub mod stack;
 pub mod zones;

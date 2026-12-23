@@ -10,8 +10,9 @@
 //!
 //! # Handler Pattern
 //!
-//! rs-matter-embassy uses handler chaining with `EmptyHandler.chain(...)`. Each zone
-//! gets its own `ZoneThermostatCluster` handler chained for its endpoint.
+//! rs-matter-embassy uses handler chaining with `EmptyHandler.chain(...)`. The chain
+//! has two links: the root endpoint and `ZonesHandler` (see `endpoints.rs`), which
+//! dispatches to each zone's cluster handlers.
 
 use core::pin::pin;
 
@@ -19,19 +20,18 @@ use rs_matter_embassy::matter::crypto::{
     default_crypto, Crypto, CryptoSensitive, CryptoSensitiveRef,
 };
 use rs_matter_embassy::matter::dm::clusters::basic_info::BasicInfoConfig;
-use rs_matter_embassy::matter::dm::clusters::desc::{self, ClusterHandler as _};
 use rs_matter_embassy::matter::dm::devices::test::DAC_PRIVKEY;
 use rs_matter_embassy::matter::dm::devices::test::TEST_DEV_ATT;
 use rs_matter_embassy::matter::dm::endpoints::ROOT_ENDPOINT_ID;
 use rs_matter_embassy::matter::dm::{
-    Access, Async, Attribute, Cluster, Dataver, DeviceType, EmptyHandler, Endpoint, Handler,
-    MatchContext, Node, NonBlockingHandler, Quality, ReadContext, ReadReply, Reply, WriteContext,
+    Access, Async, Attribute, Cluster, Dataver, DeviceType, EmptyHandler, Handler, MatchContext,
+    NonBlockingHandler, Quality, ReadContext, ReadReply, Reply, WriteContext,
 };
 use rs_matter_embassy::matter::error::{Error, ErrorCode};
 use rs_matter_embassy::matter::persist::KvBlobStore;
 use rs_matter_embassy::matter::tlv::Nullable;
 use rs_matter_embassy::matter::utils::init::InitMaybeUninit;
-use rs_matter_embassy::matter::{clusters, devices, BasicCommData};
+use rs_matter_embassy::matter::BasicCommData;
 use rs_matter_embassy::stack::rand::reseeding_csprng;
 use rs_matter_embassy::wireless::esp::EspWifiDriver;
 #[cfg(feature = "external-ble")]
@@ -47,6 +47,7 @@ use crate::config::{
     MATTER_DEVICE_NAME, MATTER_DISCRIMINATOR, MATTER_PASSCODE, MATTER_PRODUCT_ID, MATTER_VENDOR_ID,
     NUM_ZONES,
 };
+use crate::matter::endpoints::{ZonesHandler, NODE};
 use crate::matter::zones::ZONE_STATES;
 
 use emberheat_matter::cluster::{ControlSequenceOfOperationEnum, RelayStateBitmap, SystemModeEnum};
@@ -120,15 +121,19 @@ pub fn cluster_name(cluster_id: u32) -> &'static str {
 }
 
 /// Log detailed info about a Matter attribute path
+///
+/// Attribute reads log at debug: serial output blocks the executor, and a
+/// controller reading the whole device makes several hundred reads with seven
+/// zones. Build with `ESP_LOG=info,emberheat_esp32::matter=debug` to see them.
 pub fn log_attr_access(op: &str, endpoint: u16, cluster: u32, attr: u32, list_index: Option<u16>) {
     let cluster_str = cluster_name(cluster);
     if let Some(idx) = list_index {
-        info!(
+        debug!(
             "Matter {}: ep={} cluster=0x{:04X}({}) attr=0x{:04X} list[{}]",
             op, endpoint, cluster, cluster_str, attr, idx
         );
     } else {
-        info!(
+        debug!(
             "Matter {}: ep={} cluster=0x{:04X}({}) attr=0x{:04X}",
             op, endpoint, cluster, cluster_str, attr
         );
@@ -189,24 +194,34 @@ impl<H: Handler> Handler for DescriptorLoggingHandler<H> {
         let attr_id = attr.attr_id;
         let attr_name = desc_attr_name(attr_id);
 
-        info!(
+        debug!(
             "Matter READ: ep={} cluster=0x{:04X}(Descriptor) attr=0x{:04X}({})",
             attr.endpoint_id, attr.cluster_id, attr_id, attr_name
         );
 
         // For device-type-list, log extra info about what we expect to return
         if attr_id == desc_attr::DEVICE_TYPE_LIST {
-            info!(
+            debug!(
                 "  -> Descriptor should return device_type=0x{:04X} (Thermostat) rev={}",
                 DEV_TYPE_THERMOSTAT.dtype, DEV_TYPE_THERMOSTAT.drev
             );
         }
 
+        let list_chunked = attr.list_chunked;
         let result = self.inner.read(ctx, reply);
 
         match &result {
             Ok(()) => {
-                info!("  -> Descriptor read completed successfully");
+                debug!("  -> Descriptor read completed successfully");
+            }
+            // Both are how rs-matter splits a long report over several packets,
+            // not failures: the packet is full (it sends it and retries in the
+            // next one), or an item-by-item list read reached the end.
+            Err(e) if e.code() == ErrorCode::NoSpace => {
+                debug!("  -> Descriptor: packet full, continuing in the next one");
+            }
+            Err(e) if list_chunked && e.code() == ErrorCode::ConstraintError => {
+                debug!("  -> Descriptor: end of list");
             }
             Err(e) => {
                 warn!("  -> Descriptor read FAILED: {:?}", e);
@@ -710,7 +725,7 @@ impl Handler for ZoneThermostatCluster {
         let attr_id = attr.attr_id;
         let attr_name = thermostat_attr_name(attr_id);
 
-        info!(
+        debug!(
             "Matter READ: ep={} cluster=0x{:04X}(Thermostat) attr=0x{:04X}({})",
             attr.endpoint_id, attr.cluster_id, attr_id, attr_name
         );
@@ -718,7 +733,7 @@ impl Handler for ZoneThermostatCluster {
         // Get writer with dataver check
         let Some(writer) = reply.with_dataver(self.dataver())? else {
             // Dataver unchanged, no need to send data
-            info!("  -> Thermostat: dataver unchanged, skipping");
+            debug!("  -> Thermostat: dataver unchanged, skipping");
             return Ok(());
         };
 
@@ -729,11 +744,11 @@ impl Handler for ZoneThermostatCluster {
             x if x == attr::LOCAL_TEMPERATURE as u32 => {
                 let temp = zone.get_local_temperature();
                 if temp == emberheat_matter::types::temperature::NULL_TEMPERATURE {
-                    info!("  -> LocalTemperature: null (no reading)");
+                    debug!("  -> LocalTemperature: null (no reading)");
                     Reply::set(writer, Nullable::<i16>::none())?;
                 } else {
                     let temp_c = temp as f32 / 100.0;
-                    info!("  -> LocalTemperature: {} ({}°C)", temp, temp_c);
+                    debug!("  -> LocalTemperature: {} ({}°C)", temp, temp_c);
                     Reply::set(writer, Nullable::some(temp))?;
                 }
             }
@@ -742,7 +757,7 @@ impl Handler for ZoneThermostatCluster {
             x if x == attr::OCCUPIED_HEATING_SETPOINT as u32 => {
                 let setpoint = zone.get_occupied_heating_setpoint();
                 let setpoint_c = setpoint as f32 / 100.0;
-                info!(
+                debug!(
                     "  -> OccupiedHeatingSetpoint: {} ({}°C)",
                     setpoint, setpoint_c
                 );
@@ -751,7 +766,7 @@ impl Handler for ZoneThermostatCluster {
 
             // AbsMinHeatSetpointLimit - i16 (hardware minimum, same as our min limit)
             x if x == attr::ABS_MIN_HEAT_SETPOINT_LIMIT as u32 => {
-                info!(
+                debug!(
                     "  -> AbsMinHeatSetpointLimit: {}",
                     defaults::MIN_HEAT_SETPOINT
                 );
@@ -760,7 +775,7 @@ impl Handler for ZoneThermostatCluster {
 
             // AbsMaxHeatSetpointLimit - i16 (hardware maximum, same as our max limit)
             x if x == attr::ABS_MAX_HEAT_SETPOINT_LIMIT as u32 => {
-                info!(
+                debug!(
                     "  -> AbsMaxHeatSetpointLimit: {}",
                     defaults::MAX_HEAT_SETPOINT
                 );
@@ -769,13 +784,13 @@ impl Handler for ZoneThermostatCluster {
 
             // MinHeatSetpointLimit - i16 (user-adjustable minimum)
             x if x == attr::MIN_HEAT_SETPOINT_LIMIT as u32 => {
-                info!("  -> MinHeatSetpointLimit: {}", defaults::MIN_HEAT_SETPOINT);
+                debug!("  -> MinHeatSetpointLimit: {}", defaults::MIN_HEAT_SETPOINT);
                 Reply::set(writer, defaults::MIN_HEAT_SETPOINT)?;
             }
 
             // MaxHeatSetpointLimit - i16 (user-adjustable maximum)
             x if x == attr::MAX_HEAT_SETPOINT_LIMIT as u32 => {
-                info!("  -> MaxHeatSetpointLimit: {}", defaults::MAX_HEAT_SETPOINT);
+                debug!("  -> MaxHeatSetpointLimit: {}", defaults::MAX_HEAT_SETPOINT);
                 Reply::set(writer, defaults::MAX_HEAT_SETPOINT)?;
             }
 
@@ -783,7 +798,7 @@ impl Handler for ZoneThermostatCluster {
             x if x == attr::OCCUPIED_COOLING_SETPOINT as u32 => {
                 let setpoint = zone.get_occupied_cooling_setpoint();
                 let setpoint_c = setpoint as f32 / 100.0;
-                info!(
+                debug!(
                     "  -> OccupiedCoolingSetpoint: {} ({}°C)",
                     setpoint, setpoint_c
                 );
@@ -792,7 +807,7 @@ impl Handler for ZoneThermostatCluster {
 
             // AbsMinCoolSetpointLimit - i16
             x if x == attr::ABS_MIN_COOL_SETPOINT_LIMIT as u32 => {
-                info!(
+                debug!(
                     "  -> AbsMinCoolSetpointLimit: {}",
                     defaults::MIN_COOL_SETPOINT
                 );
@@ -801,7 +816,7 @@ impl Handler for ZoneThermostatCluster {
 
             // AbsMaxCoolSetpointLimit - i16
             x if x == attr::ABS_MAX_COOL_SETPOINT_LIMIT as u32 => {
-                info!(
+                debug!(
                     "  -> AbsMaxCoolSetpointLimit: {}",
                     defaults::MAX_COOL_SETPOINT
                 );
@@ -810,20 +825,20 @@ impl Handler for ZoneThermostatCluster {
 
             // MinCoolSetpointLimit - i16
             x if x == attr::MIN_COOL_SETPOINT_LIMIT as u32 => {
-                info!("  -> MinCoolSetpointLimit: {}", defaults::MIN_COOL_SETPOINT);
+                debug!("  -> MinCoolSetpointLimit: {}", defaults::MIN_COOL_SETPOINT);
                 Reply::set(writer, defaults::MIN_COOL_SETPOINT)?;
             }
 
             // MaxCoolSetpointLimit - i16
             x if x == attr::MAX_COOL_SETPOINT_LIMIT as u32 => {
-                info!("  -> MaxCoolSetpointLimit: {}", defaults::MAX_COOL_SETPOINT);
+                debug!("  -> MaxCoolSetpointLimit: {}", defaults::MAX_COOL_SETPOINT);
                 Reply::set(writer, defaults::MAX_COOL_SETPOINT)?;
             }
 
             // ControlSequenceOfOperation - enum8 (CoolingAndHeating = 0x04)
             x if x == attr::CONTROL_SEQUENCE_OF_OPERATION as u32 => {
                 let val = ControlSequenceOfOperationEnum::CoolingAndHeating as u8;
-                info!(
+                debug!(
                     "  -> ControlSequenceOfOperation: {} (CoolingAndHeating)",
                     val
                 );
@@ -839,7 +854,7 @@ impl Handler for ZoneThermostatCluster {
                     SystemMode::Cool => SystemModeEnum::Cool as u8,
                     _ => SystemModeEnum::Off as u8,
                 };
-                info!("  -> SystemMode: {} ({:?})", val, mode);
+                debug!("  -> SystemMode: {} ({:?})", val, mode);
                 Reply::set(writer, val)?;
             }
 
@@ -851,7 +866,7 @@ impl Handler for ZoneThermostatCluster {
                 } else {
                     0
                 };
-                info!(
+                debug!(
                     "  -> ThermostatRunningState: 0x{:04X} (heating={})",
                     bitmap, is_heating
                 );
@@ -862,20 +877,20 @@ impl Handler for ZoneThermostatCluster {
             // FeatureMap (0xFFFC) - HEAT (0x01) + COOL (0x02) features
             0xFFFC => {
                 let feature_map: u32 = 0x03; // HEAT (0x01) + COOL (0x02)
-                info!("  -> FeatureMap: 0x{:08X} (HEAT+COOL)", feature_map);
+                debug!("  -> FeatureMap: 0x{:08X} (HEAT+COOL)", feature_map);
                 Reply::set(writer, feature_map)?;
             }
 
             // ClusterRevision (0xFFFD)
             0xFFFD => {
                 let revision: u16 = 6; // Matter 1.3 thermostat cluster revision
-                info!("  -> ClusterRevision: {}", revision);
+                debug!("  -> ClusterRevision: {}", revision);
                 Reply::set(writer, revision)?;
             }
 
             // AttributeList (0xFFFB) - list of supported attribute IDs
             0xFFFB => {
-                info!("  -> AttributeList: returning supported attributes");
+                debug!("  -> AttributeList: returning supported attributes");
                 // Return array of attribute IDs we support
                 let attrs: &[u32] = &[
                     attr::LOCAL_TEMPERATURE as u32,
@@ -903,20 +918,20 @@ impl Handler for ZoneThermostatCluster {
 
             // GeneratedCommandList (0xFFF8) - commands we generate (none for heating-only)
             0xFFF8 => {
-                info!("  -> GeneratedCommandList: empty (no commands generated)");
+                debug!("  -> GeneratedCommandList: empty (no commands generated)");
                 let cmds: &[u32] = &[];
                 Reply::set(writer, cmds)?;
             }
 
             // AcceptedCommandList (0xFFF9) - commands we accept (none for heating-only, setpoint is via attribute write)
             0xFFF9 => {
-                info!("  -> AcceptedCommandList: empty (setpoint via attribute write)");
+                debug!("  -> AcceptedCommandList: empty (setpoint via attribute write)");
                 let cmds: &[u32] = &[];
                 Reply::set(writer, cmds)?;
             }
 
             _ => {
-                info!("  -> Thermostat: attribute 0x{:04X} not found", attr_id);
+                debug!("  -> Thermostat: attribute 0x{:04X} not found", attr_id);
                 return Err(ErrorCode::AttributeNotFound.into());
             }
         }
@@ -1014,7 +1029,7 @@ impl NonBlockingHandler for ZoneThermostatCluster {}
 // =============================================================================
 
 /// Convert zone index to Matter endpoint ID
-pub fn zone_to_endpoint(zone_index: usize) -> u16 {
+pub const fn zone_to_endpoint(zone_index: usize) -> u16 {
     FIRST_ZONE_ENDPOINT + zone_index as u16
 }
 
@@ -1133,8 +1148,10 @@ const DEV_DET: BasicInfoConfig = BasicInfoConfig {
     pid: MATTER_PRODUCT_ID,
     hw_ver: 1,
     hw_ver_str: "1",
-    sw_ver: 1,
-    sw_ver_str: "1",
+    // Raise this whenever the endpoints or clusters change: controllers cache
+    // the device's structure and re-read it when the software version changes.
+    sw_ver: 2,
+    sw_ver_str: "2",
     serial_no: "emberheat-001",
     product_name: MATTER_DEVICE_NAME,
     vendor_name: "EmberHeat",
@@ -1166,6 +1183,9 @@ const DEV_COMM: BasicCommData = BasicCommData {
 /// Total: ~40KB
 const BUMP_SIZE: usize = 40000;
 
+/// The Matter stack type, by bump allocator size
+pub(super) type MatterStackType<const B: usize> = EmbassyWifiMatterStack<'static, B, ()>;
+
 /// Static allocation macro for Matter stack
 ///
 /// Using StaticCell for no_std embedded systems.
@@ -1180,11 +1200,30 @@ macro_rules! mk_static {
 // Matter Task Entry Point
 // =============================================================================
 
-/// Run the Matter stack with a single zone thermostat endpoint
+/// Log the device configuration being advertised
+fn log_device_configuration() {
+    info!("Matter: Device Configuration:");
+    info!(
+        "  VID: 0x{:04X}, PID: 0x{:04X}",
+        MATTER_VENDOR_ID, MATTER_PRODUCT_ID
+    );
+    info!("  Device Name: {}", MATTER_DEVICE_NAME);
+    info!("  Endpoint 0 (Root): device_type=0x0016 (Root Node)");
+    info!(
+        "  Endpoints {}-{} (Thermostat): device_type=0x{:04X} rev={}",
+        zone_to_endpoint(0),
+        zone_to_endpoint(NUM_ZONES - 1),
+        DEV_TYPE_THERMOSTAT.dtype,
+        DEV_TYPE_THERMOSTAT.drev
+    );
+    info!("  Zone clusters: Identify(0x03), Binding(0x1E), ThermostatUI(0x204), Descriptor(0x1D), Thermostat(0x201) [HEAT+COOL]");
+}
+
+/// Run the Matter stack with one thermostat endpoint per zone
 ///
 /// This is the main entry point for Matter integration. It:
 /// 1. Initializes the Matter stack with device credentials
-/// 2. Creates a handler chain with thermostat cluster for zone 0
+/// 2. Creates the handlers for the root endpoint and every zone
 /// 3. Runs the Matter stack with WiFi and BLE commissioning
 /// 4. Optionally runs a user task (e.g., MQTT) alongside Matter
 ///
@@ -1230,24 +1269,7 @@ pub async fn matter_task<S, U>(
         MATTER_DISCRIMINATOR, MATTER_PASSCODE
     );
 
-    // Create thermostat handler for zone 0 (endpoint 1)
-    let thermostat =
-        ZoneThermostatCluster::new(FIRST_ZONE_ENDPOINT, Dataver::new_rand(&mut weak_rand));
-
-    // Create identify handler for zone 0 (endpoint 1)
-    // Required by HomeKit for proper device identification
-    let identify = IdentifyHandler::new(FIRST_ZONE_ENDPOINT, Dataver::new_rand(&mut weak_rand));
-
-    // Create thermostat UI config handler for zone 0 (endpoint 1)
-    // Controls temperature display format (Celsius/Fahrenheit)
-    let thermostat_ui = ThermostatUiConfigHandler::new(Dataver::new_rand(&mut weak_rand));
-
-    // Create binding handler for zone 0 (endpoint 1)
-    // Required by HomeKit for external sensor integration (Eve Thermo has this)
-    let binding = BindingHandler::new(Dataver::new_rand(&mut weak_rand));
-
-    // Build handler chain: identify + binding + thermostat UI + thermostat + descriptor clusters on endpoint 1
-    // Wrap with Async() to convert NonBlockingHandler to AsyncHandler
+    let zones = ZonesHandler::new(|| Dataver::new_rand(&mut weak_rand));
     let handler = EmptyHandler
         // Endpoint 0 system clusters the app must provide (Basic Information,
         // Descriptor, Time Synchronization, ...). The stack only adds the
@@ -1255,56 +1277,14 @@ pub async fn matter_task<S, U>(
         // device's identity and abandons commissioning.
         .chain(
             |e, _| e == ROOT_ENDPOINT_ID,
-            Async(EmbassyWifiMatterStack::<0, ()>::root_handler(
-                &(),
-                &mut weak_rand,
-            )),
+            Async(MatterStackType::<0>::root_handler(&(), &mut weak_rand)),
         )
-        // Identify cluster on endpoint 1 (required by HomeKit)
-        .chain(
-            |e, c| e == FIRST_ZONE_ENDPOINT && c == CLUSTER_IDENTIFY,
-            Async(&identify),
-        )
-        // Binding cluster on endpoint 1 (required by HomeKit for external sensor support)
-        .chain(
-            |e, c| e == FIRST_ZONE_ENDPOINT && c == CLUSTER_BINDING,
-            Async(&binding),
-        )
-        // Thermostat UI Configuration cluster on endpoint 1
-        .chain(
-            |e, c| e == FIRST_ZONE_ENDPOINT && c == CLUSTER_THERMOSTAT_UI_CONFIG,
-            Async(&thermostat_ui),
-        )
-        // Thermostat cluster on endpoint 1
-        .chain(
-            |e, c| e == FIRST_ZONE_ENDPOINT && c == CLUSTER_THERMOSTAT,
-            Async(&thermostat),
-        )
-        // Descriptor cluster on endpoint 1 (required by Matter spec)
-        // Wrapped with logging to trace what HomeKit reads
-        .chain(
-            |e, c| e == FIRST_ZONE_ENDPOINT && c == desc::DescHandler::CLUSTER.id,
-            Async(DescriptorLoggingHandler::new(
-                desc::DescHandler::new(Dataver::new_rand(&mut weak_rand)).adapt(),
-                FIRST_ZONE_ENDPOINT,
-            )),
-        );
+        // Zone endpoints (1..=NUM_ZONES)
+        .chain(|e, _| endpoint_to_zone(e).is_some(), Async(&zones));
 
     info!("Matter: Handler chain created");
 
-    // Log the exact device configuration being advertised
-    info!("Matter: Device Configuration:");
-    info!(
-        "  VID: 0x{:04X}, PID: 0x{:04X}",
-        MATTER_VENDOR_ID, MATTER_PRODUCT_ID
-    );
-    info!("  Device Name: {}", MATTER_DEVICE_NAME);
-    info!("  Endpoint 0 (Root): device_type=0x0016 (Root Node)");
-    info!(
-        "  Endpoint 1 (Thermostat): device_type=0x{:04X} rev={}",
-        DEV_TYPE_THERMOSTAT.dtype, DEV_TYPE_THERMOSTAT.drev
-    );
-    info!("  Endpoint 1 clusters: Identify(0x03), Binding(0x1E), ThermostatUI(0x204), Descriptor(0x1D), Thermostat(0x201) [HEAT+COOL]");
+    log_device_configuration();
 
     // Create persister with the provided key-value store
     // Load persisted Matter state (fabrics, WiFi credentials) and open the
@@ -1314,24 +1294,6 @@ pub async fn matter_task<S, U>(
     let kv = stack.matter().kv(&mut store);
 
     info!("Matter: Persist created, starting stack...");
-
-    // Define the Matter node with root endpoint + thermostat endpoint
-    const NODE: Node = Node {
-        endpoints: &[
-            EmbassyWifiMatterStack::<0, ()>::root_endpoint(),
-            Endpoint::new(
-                FIRST_ZONE_ENDPOINT,
-                devices!(DEV_TYPE_THERMOSTAT),
-                clusters!(
-                    IDENTIFY_CLUSTER,
-                    BINDING_CLUSTER,
-                    THERMOSTAT_UI_CONFIG_CLUSTER,
-                    desc::DescHandler::CLUSTER,
-                    THERMOSTAT_CLUSTER
-                ),
-            ),
-        ],
-    };
 
     // Run Matter stack with concurrent commissioning (BLE + WiFi simultaneously)
     // This is required for Home Assistant and Alexa compatibility.
@@ -1385,15 +1347,7 @@ pub async fn matter_task_dual_radio<D, S, U>(
         MATTER_DISCRIMINATOR, MATTER_PASSCODE
     );
 
-    let thermostat =
-        ZoneThermostatCluster::new(FIRST_ZONE_ENDPOINT, Dataver::new_rand(&mut weak_rand));
-
-    let identify = IdentifyHandler::new(FIRST_ZONE_ENDPOINT, Dataver::new_rand(&mut weak_rand));
-
-    let thermostat_ui = ThermostatUiConfigHandler::new(Dataver::new_rand(&mut weak_rand));
-
-    let binding = BindingHandler::new(Dataver::new_rand(&mut weak_rand));
-
+    let zones = ZonesHandler::new(|| Dataver::new_rand(&mut weak_rand));
     let handler = EmptyHandler
         // Endpoint 0 system clusters the app must provide (Basic Information,
         // Descriptor, Time Synchronization, ...). The stack only adds the
@@ -1401,48 +1355,12 @@ pub async fn matter_task_dual_radio<D, S, U>(
         // device's identity and abandons commissioning.
         .chain(
             |e, _| e == ROOT_ENDPOINT_ID,
-            Async(EmbassyWifiMatterStack::<0, ()>::root_handler(
-                &(),
-                &mut weak_rand,
-            )),
+            Async(MatterStackType::<0>::root_handler(&(), &mut weak_rand)),
         )
-        .chain(
-            |e, c| e == FIRST_ZONE_ENDPOINT && c == CLUSTER_IDENTIFY,
-            Async(&identify),
-        )
-        .chain(
-            |e, c| e == FIRST_ZONE_ENDPOINT && c == CLUSTER_BINDING,
-            Async(&binding),
-        )
-        .chain(
-            |e, c| e == FIRST_ZONE_ENDPOINT && c == CLUSTER_THERMOSTAT_UI_CONFIG,
-            Async(&thermostat_ui),
-        )
-        .chain(
-            |e, c| e == FIRST_ZONE_ENDPOINT && c == CLUSTER_THERMOSTAT,
-            Async(&thermostat),
-        )
-        .chain(
-            |e, c| e == FIRST_ZONE_ENDPOINT && c == desc::DescHandler::CLUSTER.id,
-            Async(DescriptorLoggingHandler::new(
-                desc::DescHandler::new(Dataver::new_rand(&mut weak_rand)).adapt(),
-                FIRST_ZONE_ENDPOINT,
-            )),
-        );
+        // Zone endpoints (1..=NUM_ZONES)
+        .chain(|e, _| endpoint_to_zone(e).is_some(), Async(&zones));
 
-    // Log the exact device configuration being advertised
-    info!("Matter: Device Configuration:");
-    info!(
-        "  VID: 0x{:04X}, PID: 0x{:04X}",
-        MATTER_VENDOR_ID, MATTER_PRODUCT_ID
-    );
-    info!("  Device Name: {}", MATTER_DEVICE_NAME);
-    info!("  Endpoint 0 (Root): device_type=0x0016 (Root Node)");
-    info!(
-        "  Endpoint 1 (Thermostat): device_type=0x{:04X} rev={}",
-        DEV_TYPE_THERMOSTAT.dtype, DEV_TYPE_THERMOSTAT.drev
-    );
-    info!("  Endpoint 1 clusters: Identify(0x03), Binding(0x1E), ThermostatUI(0x204), Descriptor(0x1D), Thermostat(0x201) [HEAT+COOL]");
+    log_device_configuration();
 
     // Create persister with the provided key-value store
     // Load persisted Matter state (fabrics, WiFi credentials) and open the
@@ -1450,23 +1368,6 @@ pub async fn matter_task_dual_radio<D, S, U>(
     let mut store = store;
     stack.startup(&crypto, &mut store).await.unwrap();
     let kv = stack.matter().kv(&mut store);
-
-    const NODE: Node = Node {
-        endpoints: &[
-            EmbassyWifiMatterStack::<0, ()>::root_endpoint(),
-            Endpoint::new(
-                FIRST_ZONE_ENDPOINT,
-                devices!(DEV_TYPE_THERMOSTAT),
-                clusters!(
-                    IDENTIFY_CLUSTER,
-                    BINDING_CLUSTER,
-                    THERMOSTAT_UI_CONFIG_CLUSTER,
-                    desc::DescHandler::CLUSTER,
-                    THERMOSTAT_CLUSTER
-                ),
-            ),
-        ],
-    };
 
     let matter = pin!(stack.run_coex(
         EmbassyWifi::new(driver, weak_rand, true, stack),

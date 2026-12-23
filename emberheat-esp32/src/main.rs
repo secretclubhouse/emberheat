@@ -1385,7 +1385,7 @@ async fn main(spawner: Spawner) {
         info!("------------------------------------");
         info!("Matter Configuration:");
         info!("  Mode: Single-radio (C6 WiFi + C6 BLE, time-shared)");
-        info!("  Zones: 1 (single zone test)");
+        info!("  Zones: {}", NUM_ZONES);
 
         // Initialize esp-radio for WiFi+BLE coexistence
 
@@ -1463,7 +1463,7 @@ async fn main(spawner: Spawner) {
         info!("------------------------------------");
         info!("Matter Configuration:");
         info!("  Mode: Dual-radio (C6 WiFi + H2 BLE over UART)");
-        info!("  Zones: 1 (single zone test)");
+        info!("  Zones: {}", NUM_ZONES);
         info!(
             "  HCI UART: TX=GPIO{}, RX=GPIO{}, RTS=GPIO{}, CTS=GPIO{}, {}baud",
             HCI_UART_TX_PIN, HCI_UART_RX_PIN, HCI_UART_RTS_PIN, HCI_UART_CTS_PIN, HCI_UART_BAUDRATE

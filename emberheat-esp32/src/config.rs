@@ -89,8 +89,7 @@ pub const WATCHDOG_TIMEOUT_SECS: u64 = 20;
 pub const PANIC_RESTART_DELAY_MS: u32 = 5000;
 
 /// Number of heating zones supported
-/// TEMP: Reduced to 1 for Matter commissioning testing
-pub const NUM_ZONES: usize = 1;
+pub const NUM_ZONES: usize = 7;
 
 /// Compile-time zone configuration data
 ///
@@ -135,19 +134,8 @@ pub struct ZoneConfigData {
 /// - Zone6: GPIO 11
 /// - Zone7: GPIO 22
 ///
-/// Note: GPIO 4 is reserved for 1-Wire bus (ONEWIRE_PIN)
-// TEMP: Reduced to 1 zone for Matter commissioning testing
-// Original 7-zone config commented out below
-pub const ZONE_CONFIGS: [ZoneConfigData; NUM_ZONES] = [ZoneConfigData {
-    name: "Zone1",
-    relay_pin: 0,
-    sensor_address: [0x28, 0, 0, 0, 0, 0, 0, 1],
-    default_target_c: 21.1,
-}];
-
-/*
-// Original 7-zone configuration:
-pub const ZONE_CONFIGS_FULL: [ZoneConfigData; 7] = [
+/// Note: GPIO 21 is reserved for the 1-Wire bus (ONEWIRE_PIN)
+pub const ZONE_CONFIGS: [ZoneConfigData; NUM_ZONES] = [
     ZoneConfigData {
         name: "Zone1",
         relay_pin: 0,
@@ -191,7 +179,6 @@ pub const ZONE_CONFIGS_FULL: [ZoneConfigData; 7] = [
         default_target_c: 21.1,
     },
 ];
-*/
 
 // =============================================================================
 // WiFi Configuration (only for MQTT mode, not Matter)
@@ -420,13 +407,18 @@ mod tests {
 
     #[test]
     fn test_relay_pins_are_valid_gpio() {
-        // ESP32-C6 valid GPIO pins (0-21)
+        // ESP32-C6 GPIOs up to 23 (24-30 are the flash), less the strapping
+        // pins, the USB pins and the pins other functions use
+        const STRAPPING: [u8; 5] = [4, 5, 8, 9, 15];
+        const USB: [u8; 4] = [12, 13, 16, 17];
+        const HCI_LINK: [u8; 5] = [6, 7, 18, 19, 23];
         for config in ZONE_CONFIGS.iter() {
-            assert!(
-                config.relay_pin <= 21,
-                "Relay pin {} is not a valid ESP32-C6 GPIO",
-                config.relay_pin
-            );
+            let pin = config.relay_pin;
+            assert!(pin <= 23, "Relay pin {} is not an ESP32-C6 GPIO", pin);
+            assert!(!STRAPPING.contains(&pin), "GPIO{} is a strapping pin", pin);
+            assert!(!USB.contains(&pin), "GPIO{} is a USB/UART0 pin", pin);
+            assert!(!HCI_LINK.contains(&pin), "GPIO{} is used by the H2", pin);
+            assert_ne!(pin, ONEWIRE_PIN, "GPIO{} is the 1-Wire bus", pin);
         }
     }
 

@@ -4,7 +4,7 @@ A KiCad board, 168 x 114 mm, that holds an ESP32-C6-DevKitC-1 and an ESP32-H2-De
 
 ![Board, front](renders/board-top.png)
 
-**Status: built and bench-tested; zone wires not connected.** One board is assembled and passed the bench tests on 2026-12-23: all seven relays switch, and none closes at power-up, reset, flashing or power-down (see [Bench test results](#bench-test-results-2026-12-23)). It is not ready to control heating: the firmware runs only zone 1, with a simulated temperature. The current in a zone circuit has not been measured. How far the back of the board sits from the metal rail is not established (see [Assembly](#assembly)). The [Known gaps](#known-gaps) section lists everything else.
+**Status: built and bench-tested; zone wires not connected.** One board is assembled and passed the bench tests on 2026-12-23: all seven relays switch, and none closes at power-up, reset, flashing or power-down (see [Bench test results](#bench-test-results-2026-12-23)). It is not ready to control heating: the firmware now runs all seven zones, but zones 2-7 have not been tested from it, and every temperature is simulated. The current in a zone circuit has not been measured. How far the back of the board sits from the metal rail is not established (see [Assembly](#assembly)). The [Known gaps](#known-gaps) section lists everything else.
 
 This board controls a heating system. It is a one-off built for one house, not a certified product. A mistake can leave a zone's valve open (heat on) or shut (no heat).
 
@@ -120,7 +120,7 @@ Other connections:
 
 J3 is a 1-Wire sensor header (3V3, data on GPIO21, GND, 4.7 k pull-up). The current firmware does not use it. The C6 strapping pins (4, 5, 8, 9, 15), USB pins (12, 13), RST and both NC pins connect to nothing.
 
-Enabling seven zones is a **firmware change**: `emberheat-esp32/src/config.rs` builds one zone (`NUM_ZONES = 1`) today with the seven-zone table commented out, and `test_relay_pins_are_valid_gpio` rejects GPIO22 until corrected. This board does not do that for you.
+The firmware runs all seven zones since 2026-12-23 (`NUM_ZONES = 7` in `emberheat-esp32/src/config.rs`, with the GPIOs in the table above).
 
 The zone circuit current has not been measured. The relays are rated 6 A, 250 V AC. If an AC current reading through one pair is above 2 A, revisit the relay choice before relying on the board (design decision, 2026-11-15).
 
@@ -274,7 +274,7 @@ Do these in order. Zone wires stay disconnected throughout.
 
 Only then connect the zone wires.
 
-`make flash-relay-test` (from the repository root) flashes a test program that switches one relay at a time on command over the C6 board's UART port, for checking all seven relays while the firmware runs only one zone. It needs the zone wires disconnected and replaces the firmware, so flash that again afterwards.
+`make flash-relay-test` (from the repository root) flashes a test program that switches one relay at a time on command over the C6 board's UART port, for checking all seven relays without the firmware. It needs the zone wires disconnected and replaces the firmware, so flash that again afterwards.
 
 ### Bench test results, 2026-12-23
 
@@ -291,7 +291,7 @@ One assembled board, zone wires disconnected, both dev boards in their sockets e
 | Ten power cycles, firmware running | Pass: no light flashed, no click |
 | Zone 1 from Apple Home: heat on, target lowered, mode off | Pass: relay followed each change |
 
-Not tested: zones 2-7 from the firmware or Apple Home (it runs one zone), several relays closed at once, the 1-Wire header J3, supply through J2, current through a zone pair, and anything with 24 V AC connected.
+The firmware on the board for these tests ran only zone 1. Not tested: zones 2-7 from the firmware or Apple Home, several relays closed at once, the 1-Wire header J3, supply through J2, current through a zone pair, and anything with 24 V AC connected.
 
 ## Fabrication files
 
@@ -346,7 +346,6 @@ What route.py does around the router:
 ## Not covered by this board
 
 - **Firmware that is running but stuck with a relay pin held LOW.** The board has no hardware watchdog. The firmware's crash fail-safe (relays off and restart on a panic or hang) handles this; a board-level watchdog is left for a later revision.
-- **Enabling seven zones** is a firmware change (see Wiring).
 - Solid-state relays, an eighth relay, powering from the 24 V AC, on-board USB data and an on-board 3.3 V regulator are not in this revision.
 
 ## Known gaps
@@ -366,7 +365,7 @@ From going through the design (`docs/plans/2026-11-15-carrier-board-design.md`) 
 - **Heights and clearances above the board: not checked.** The design says the dev boards sit about 11 mm above the carrier and the assembly is about 25 mm high. Socket strip and relay heights were not checked, and nothing checks that the dev boards clear tall parts.
 - **Board house limits: not checked** (smallest hole 0.4 mm, track and gap 0.25 mm; routed slots for the DIN clips, 4.0 x 5.5 mm).
 - **The print template has been printed once** (by the owner, 2026-11-16) . The owner checked the printout's scale with a ruler first, then set both dev boards on it: both fit. No other part has been laid on it: do that when the relays, terminal headers, varistors, USB-C socket and DIN clips arrive, before ordering the board if you can wait (see Checks).
-- **Firmware**: the build still has one zone and the seven-zone table needs enabling, with the GPIO22 test corrected.
+- **Firmware**: the build has had all seven zones since 2026-12-23, but zones 2-7 have not been switched by it on the board.
 - **J2 has no reverse-polarity protection.** Swapped wires put -5 V on the rail and will damage C1 and the C6 dev board (see Power).
 - **Both dev boards' USB cables at once** will be tight in the notch: the plugs face each other across it. One at a time is easy.
 - **The fuse protects only the J2 input.** Its 3.8 A trip is above what a 3 A USB-C supply delivers, so on USB-C the supply's own limit is the protection.

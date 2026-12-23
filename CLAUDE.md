@@ -12,9 +12,10 @@ EmberHeat is a multi-zone thermostat system for hydronic heating, written in Rus
 
 ## Current Development Status
 
-- **NUM_ZONES = 1** in `emberheat-esp32/src/config.rs` (reduced for Matter commissioning testing; 7-zone config is commented out)
+- **NUM_ZONES = 7** in `emberheat-esp32/src/config.rs`, each zone its own Matter thermostat endpoint (1-7) — builds, but zones 2-7 are not yet tested on hardware from this firmware; zone wires stay disconnected until that and real sensors are done
 - **SENSOR_SOURCE = Mock** (`Mqtt` selects remote MQTT sensors; keep `Mock` until bench-tested) — real DS18B20 support is blocked on `esp-hal-rmt-onewire` compatibility with esp-hal 1.0
 - **Matter commissioning works** — tested with Apple Home
+- **Setpoints and modes are not saved** — `run_persist_task` is never started, so every zone returns to Heat at 20 °C after a restart
 - **MQTT works in Matter mode** — enabled via enet-extra-sockets-2 in rs-matter-embassy
 - See [GitHub Issues](https://github.com/secretclubhouse/emberheat/issues) for MVP blockers and feature backlog
 
@@ -61,6 +62,7 @@ emberheat/
 │       ├── persistence_nvs.rs  # Legacy in-memory NVS (not used with flash persistence)
 │       ├── matter/         # Matter integration
 │       │   ├── stack.rs    # Matter stack setup, endpoints, cluster handlers (~900 lines)
+│       │   ├── endpoints.rs # Matter node and ZonesHandler: one thermostat endpoint per zone
 │       │   ├── zones.rs    # Static zone state array (compile-time sized by NUM_ZONES)
 │       │   ├── bridge.rs   # Control loop ↔ Matter state sync functions
 │       │   └── mqtt_bridge.rs  # MQTT as UserTask inside Matter stack
@@ -124,6 +126,8 @@ The number of heating zones is configurable (1-16 supported). Currently compile-
 - Ensure sufficient GPIO pins available (~15-20 usable on ESP32-C6)
 - Avoid strapping pins (4, 5, 8, 9, 15) and USB pins (12, 13, 16, 17)
 
+`NODE` and `ZonesHandler` in `emberheat-esp32/src/matter/endpoints.rs` size themselves from `NUM_ZONES` (up to 10). Raise `sw_ver` in `matter/stack.rs` when the zone count or clusters change, so controllers re-read the device.
+
 Zone states are stored in `emberheat-esp32/src/matter/zones.rs` as a static array of `ZoneThermostatState` sized at compile time by `NUM_ZONES`.
 
 ### State Management
@@ -136,7 +140,7 @@ Zone state uses lock-free atomics (`ZoneThermostatState` in `emberheat-matter/sr
 - `running_state` (AtomicU16) — heating/cooling active bitmap
 - `dirty` (AtomicBool) — set on setpoint/mode change, NOT on temp update
 
-The dirty flag drives persistence — background task checks every 5s and writes dirty zones to flash.
+The dirty flag is meant to drive persistence — `run_persist_task` checks every 5s and writes dirty zones to flash — but nothing starts that task yet.
 
 ### Flash Persistence Layout
 
@@ -172,7 +176,7 @@ Temperature readings are validated (emberheat-core/src/types.rs):
 
 - Heating defaults to OFF on errors, except lost remote (MQTT) readings: those run the bounded duty-cycle fallback (recent duty, max 75%, at most 6 h, then OFF). Duty history is RAM only, so a reboot with no readings stays OFF
 - GPIO active-low: relay ON = pin LOW, relay OFF = pin HIGH (fail-safe)
-- State persisted to flash for recovery across reboots
+- Zone setpoints and modes load from flash at boot, but nothing writes them yet (see Current Development Status)
 - Factory reset via GPIO 9 button (hold 5 seconds)
 - A panic or CPU fault forces every relay OFF (one GPIO register write, no executor or allocator), waits 5 s and restarts the chip (`emberheat-esp32/src/failsafe.rs`, via esp-backtrace `custom-pre-backtrace` / `custom-halt`)
 - Hardware watchdog (RWDT, 20 s): each zone control loop reports a heartbeat every iteration; a zone silent for 20 s, or a stuck executor, restarts the chip with relays OFF. Worst case a relay stays ON about 22 s after a hang. A panic that repeats at boot restarts in a loop with relays OFF (no heat)
@@ -257,7 +261,7 @@ make lint
 
 1. `emberheat-matter/src/state.rs` — `ZoneThermostatState` (atomic state container)
 2. `emberheat-matter/src/cluster.rs` — `ThermostatHooks` trait (getter/setter callbacks)
-3. `emberheat-esp32/src/matter/stack.rs` — Cluster handler and endpoint setup
+3. `emberheat-esp32/src/matter/stack.rs` — Cluster handlers; `matter/endpoints.rs` — endpoint setup and dispatch
 4. `emberheat-esp32/src/matter/bridge.rs` — Control loop ↔ Matter sync
 
 ### Adding a Zone Beyond 7
